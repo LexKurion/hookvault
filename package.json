@@ -1,0 +1,37 @@
+{
+  "name": "@lexkurion/hookvault",
+  "version": "0.1.0",
+  "description": "Self-hosted single-runtime webhook gateway with Stripe/GitHub/HMAC signature verification, SQLite durable queue, retries, dead-letter queue (DLQ), and 1-click replay dashboard.",
+  "type": "module",
+  "license": "MIT",
+  "author": "LexKurion <contact@lexkurion.com>",
+  "homepage": "https://lexkurion.com",
+  "funding": {
+    "type": "github",
+    "url": "https://github.com/sponsors/lexkurion"
+  },
+  "bin": {
+    "hookvault": "./bin/hookvault.ts"
+  },
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "engines": {
+    "node": ">=22.18.0"
+  },
+  "scripts": {
+    "test": "node --test",
+    "start": "node ./bin/hookvault.ts"
+  },
+  "keywords": [
+    "webhooks",
+    "queue",
+    "dlq",
+    "replay",
+    "stripe",
+    "github",
+    "sqlite",
+    "self-hosted",
+    "lexkurion"
+  ]
+}
