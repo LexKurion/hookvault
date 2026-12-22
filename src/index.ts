@@ -4,6 +4,7 @@ export {
   verifySourceRequest,
   verifyStripeSignature,
 } from "./signatures.ts";
+export { validateHookVaultConfig } from "./config.ts";
 export { EventStore } from "./store.ts";
 export { DeliveryWorker } from "./worker.ts";
 export { createHookVaultServer } from "./server.ts";

@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
+import { validateHookVaultConfig } from "../src/config.ts";
 import { createHookVaultServer } from "../src/server.ts";
 import { EventStore } from "../src/store.ts";
 import type { HookVaultConfig } from "../src/types.ts";
@@ -43,9 +44,12 @@ Usage:
 }
 
 function getFlag(args: string[], flag: string): string | undefined {
-  const idx = args.indexOf(flag);
-  if (idx === -1 || idx + 1 >= args.length) return undefined;
-  return args[idx + 1];
+  const prefix = `${flag}=`;
+  for (let i = 0; i < args.length; i += 1) {
+    if (args[i] === flag && i + 1 < args.length) return args[i + 1];
+    if (args[i].startsWith(prefix)) return args[i].slice(prefix.length);
+  }
+  return undefined;
 }
 
 async function main(): Promise<void> {
@@ -93,7 +97,8 @@ async function main(): Promise<void> {
 
   if (command === "start") {
     const configPath = resolve(getFlag(argv, "--config") ?? "hookvault.json");
-    const config = JSON.parse(readFileSync(configPath, "utf8")) as HookVaultConfig;
+    const rawConfig = JSON.parse(readFileSync(configPath, "utf8")) as unknown;
+    const config = validateHookVaultConfig(rawConfig);
     const port = Number(getFlag(argv, "--port") ?? config.port ?? 8787);
     const host = getFlag(argv, "--host") ?? config.host ?? "127.0.0.1";
     const dbPath = getFlag(argv, "--db") ?? config.dbPath ?? "./hookvault.db";

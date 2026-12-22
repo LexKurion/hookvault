@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { mkdirSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import type {
@@ -71,10 +71,14 @@ export class EventStore {
   private readonly db: DatabaseSync;
 
   constructor(dbPath = ":memory:") {
+    const isNewFile = dbPath !== ":memory:" && !existsSync(dbPath);
     if (dbPath !== ":memory:") {
       mkdirSync(dirname(dbPath), { recursive: true });
     }
     this.db = new DatabaseSync(dbPath);
+    if (isNewFile) {
+      chmodSync(dbPath, 0o600);
+    }
     this.db.exec("PRAGMA journal_mode = WAL;");
     this.db.exec("PRAGMA foreign_keys = ON;");
     this.migrate();

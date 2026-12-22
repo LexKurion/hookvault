@@ -59,8 +59,8 @@ export function renderDashboardHtml(): string {
         <div class="sub">Self-hosted webhook gateway &amp; replay queue by LexKurion</div>
       </div>
       <div class="controls" style="margin:0;">
-        <button id="refreshBtn">Refresh</button>
-        <button id="replayDlqBtn" class="primary">Replay All DLQ</button>
+        <button id="refreshBtn" type="button">Refresh</button>
+        <button id="replayDlqBtn" class="primary" type="button">Replay All DLQ</button>
       </div>
     </header>
 
@@ -96,48 +96,121 @@ export function renderDashboardHtml(): string {
     const detailPanel = document.getElementById('detailPanel');
     const detailPre = document.getElementById('detailPre');
 
+    const ALLOWED_STATUS = new Set(['delivered', 'dead_letter', 'retrying', 'pending']);
+
+    function renderStats(s) {
+      statsEl.replaceChildren();
+      const items = [
+        ['Total', s.total],
+        ['Delivered', s.delivered],
+        ['Retrying', s.retrying],
+        ['Pending', s.pending],
+        ['Dead Letter', s.deadLetter],
+      ];
+      for (const [labelText, valText] of items) {
+        const card = document.createElement('div');
+        card.className = 'card';
+        const label = document.createElement('div');
+        label.className = 'label';
+        label.textContent = String(labelText);
+        const val = document.createElement('div');
+        val.className = 'val';
+        val.textContent = String(valText ?? 0);
+        card.appendChild(label);
+        card.appendChild(val);
+        statsEl.appendChild(card);
+      }
+    }
+
+    function renderRows(events) {
+      rowsEl.replaceChildren();
+      if (!events || events.length === 0) {
+        const tr = document.createElement('tr');
+        const td = document.createElement('td');
+        td.colSpan = 6;
+        td.style.color = 'var(--muted)';
+        td.textContent = 'No events recorded yet.';
+        tr.appendChild(td);
+        rowsEl.appendChild(tr);
+        return;
+      }
+
+      for (const e of events) {
+        const tr = document.createElement('tr');
+
+        const tdId = document.createElement('td');
+        const codeId = document.createElement('code');
+        codeId.textContent = String(e.id ?? '').slice(0, 8);
+        tdId.appendChild(codeId);
+
+        const tdSource = document.createElement('td');
+        tdSource.textContent = String(e.source ?? '');
+
+        const tdStatus = document.createElement('td');
+        const badge = document.createElement('span');
+        const statusStr = String(e.status ?? '');
+        badge.className = 'badge ' + (ALLOWED_STATUS.has(statusStr) ? statusStr : 'pending');
+        badge.textContent = statusStr;
+        tdStatus.appendChild(badge);
+
+        const tdAttempts = document.createElement('td');
+        tdAttempts.textContent = String(e.attempts ?? 0) + '/' + String(e.maxAttempts ?? 0);
+
+        const tdHttp = document.createElement('td');
+        tdHttp.textContent = e.lastStatusCode != null ? String(e.lastStatusCode) : '-';
+
+        const tdActions = document.createElement('td');
+        const inspectBtn = document.createElement('button');
+        inspectBtn.type = 'button';
+        inspectBtn.textContent = 'Inspect';
+        inspectBtn.addEventListener('click', () => inspectEvent(String(e.id)));
+
+        const replayBtn = document.createElement('button');
+        replayBtn.type = 'button';
+        replayBtn.textContent = 'Replay';
+        replayBtn.addEventListener('click', () => replayOne(String(e.id)));
+
+        tdActions.appendChild(inspectBtn);
+        tdActions.appendChild(document.createTextNode(' '));
+        tdActions.appendChild(replayBtn);
+
+        tr.appendChild(tdId);
+        tr.appendChild(tdSource);
+        tr.appendChild(tdStatus);
+        tr.appendChild(tdAttempts);
+        tr.appendChild(tdHttp);
+        tr.appendChild(tdActions);
+        rowsEl.appendChild(tr);
+      }
+    }
+
     async function load() {
       const s = await fetch('/api/stats').then(r => r.json());
-      statsEl.innerHTML = [
-        ['Total', s.total], ['Delivered', s.delivered], ['Retrying', s.retrying],
-        ['Pending', s.pending], ['Dead Letter', s.deadLetter]
-      ].map(([l,v]) => '<div class="card"><div class="label">' + l + '</div><div class="val">' + v + '</div></div>').join('');
+      renderStats(s);
 
       const q = statusFilter.value ? '?status=' + encodeURIComponent(statusFilter.value) : '';
       const data = await fetch('/api/events' + q).then(r => r.json());
-      rowsEl.innerHTML = data.events.map(e =>
-        '<tr>' +
-          '<td><code>' + e.id.slice(0, 8) + '</code></td>' +
-          '<td>' + e.source + '</td>' +
-          '<td><span class="badge ' + e.status + '">' + e.status + '</span></td>' +
-          '<td>' + e.attempts + '/' + e.maxAttempts + '</td>' +
-          '<td>' + (e.lastStatusCode ?? '-') + '</td>' +
-          '<td>' +
-            '<button onclick="inspectEvent(\\'' + e.id + '\\')">Inspect</button> ' +
-            '<button onclick="replayOne(\\'' + e.id + '\\')">Replay</button>' +
-          '</td>' +
-        '</tr>'
-      ).join('') || '<tr><td colspan="6" style="color:var(--muted)">No events recorded yet.</td></tr>';
+      renderRows(data.events);
     }
 
     async function inspectEvent(id) {
-      const d = await fetch('/api/events/' + id).then(r => r.json());
+      const d = await fetch('/api/events/' + encodeURIComponent(id)).then(r => r.json());
       detailPanel.style.display = 'block';
       detailPre.textContent = JSON.stringify(d, null, 2);
     }
 
     async function replayOne(id) {
-      await fetch('/api/events/' + id + '/replay', { method: 'POST' });
+      await fetch('/api/events/' + encodeURIComponent(id) + '/replay', { method: 'POST' });
       await load();
       await inspectEvent(id);
     }
 
-    document.getElementById('refreshBtn').onclick = load;
-    statusFilter.onchange = load;
-    document.getElementById('replayDlqBtn').onclick = async () => {
+    document.getElementById('refreshBtn').addEventListener('click', load);
+    statusFilter.addEventListener('change', load);
+    document.getElementById('replayDlqBtn').addEventListener('click', async () => {
       await fetch('/api/dlq/replay', { method: 'POST' });
       await load();
-    };
+    });
     load();
   </script>
 </body>
