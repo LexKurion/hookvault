@@ -16,14 +16,34 @@ SaaS webhook routers charge steep per-event fees just to verify signatures, abso
 
 ## Quickstart
 
+Requires **Node.js >=22.18.0**.
+
+### Via npm / npx
+
 ```bash
+npm install @lexkurion/hookvault
+
 # 1. Generate starter config
-node ./bin/hookvault.ts init --out hookvault.json
+npx @lexkurion/hookvault init --out hookvault.json
 
 # 2. Start the gateway + dashboard
-node ./bin/hookvault.ts start --config hookvault.json --port 8787 --db ./hookvault.db
+npx @lexkurion/hookvault start --config hookvault.json --port 8787 --db ./hookvault.db
 
 # 3. Replay a failed event via CLI
+npx @lexkurion/hookvault replay <eventId> --url http://127.0.0.1:8787
+```
+
+### Programmatic Usage
+
+```ts
+import { EventStore, DeliveryWorker, createHookVaultServer } from "@lexkurion/hookvault";
+```
+
+### From source
+
+```bash
+node ./bin/hookvault.ts init --out hookvault.json
+node ./bin/hookvault.ts start --config hookvault.json --port 8787 --db ./hookvault.db
 node ./bin/hookvault.ts replay <eventId> --url http://127.0.0.1:8787
 ```
 
@@ -55,6 +75,7 @@ node --test
 
 If `hookvault` saves your team webhook SaaS bills or prevented dropped events, consider sponsoring at [github.com/sponsors/lexkurion](https://github.com/sponsors/lexkurion). Corporate tiers: `sponsors@lexkurion.com`.
 
-## License
+## Repository & License
 
-MIT © 2026 [LexKurion](https://lexkurion.com)
+- GitHub: [github.com/LexKurion/hookvault](https://github.com/LexKurion/hookvault)
+- MIT © 2026 [LexKurion](https://lexkurion.com)
