@@ -30,6 +30,8 @@ export interface WebhookEvent {
   status: EventStatus;
   headers: Record<string, string>;
   body: string;
+  /** Exact original bytes, set only when the body is not valid UTF-8 text. */
+  bodyBase64?: string;
   attempts: number;
   maxAttempts: number;
   nextAttemptAt: number | null;

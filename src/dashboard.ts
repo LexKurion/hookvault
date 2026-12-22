@@ -59,10 +59,13 @@ export function renderDashboardHtml(): string {
         <div class="sub">Self-hosted webhook gateway &amp; replay queue by LexKurion</div>
       </div>
       <div class="controls" style="margin:0;">
+        <input id="tokenInput" type="password" placeholder="Admin token" aria-label="Admin token" autocomplete="off">
         <button id="refreshBtn" type="button">Refresh</button>
         <button id="replayDlqBtn" class="primary" type="button">Replay All DLQ</button>
       </div>
     </header>
+
+    <div class="sub" id="notice" role="alert"></div>
 
     <div class="stats" id="stats"></div>
 
@@ -95,6 +98,20 @@ export function renderDashboardHtml(): string {
     const statusFilter = document.getElementById('statusFilter');
     const detailPanel = document.getElementById('detailPanel');
     const detailPre = document.getElementById('detailPre');
+
+    const tokenInput = document.getElementById('tokenInput');
+    const noticeEl = document.getElementById('notice');
+    try { tokenInput.value = sessionStorage.getItem('hookvault-token') || ''; } catch {}
+
+    async function api(path, options) {
+      const headers = tokenInput.value ? { authorization: 'Bearer ' + tokenInput.value } : {};
+      const res = await fetch(path, { ...options, headers });
+      const data = await res.json();
+      noticeEl.textContent = res.ok ? '' : String(data.error || 'Request failed')
+        + (res.status === 401 ? '. Enter the adminToken from your config, then press Refresh.' : '');
+      if (!res.ok) throw new Error(noticeEl.textContent);
+      return data;
+    }
 
     const ALLOWED_STATUS = new Set(['delivered', 'dead_letter', 'retrying', 'pending']);
 
@@ -185,30 +202,34 @@ export function renderDashboardHtml(): string {
     }
 
     async function load() {
-      const s = await fetch('/api/stats').then(r => r.json());
+      const s = await api('/api/stats');
       renderStats(s);
 
       const q = statusFilter.value ? '?status=' + encodeURIComponent(statusFilter.value) : '';
-      const data = await fetch('/api/events' + q).then(r => r.json());
+      const data = await api('/api/events' + q);
       renderRows(data.events);
     }
 
     async function inspectEvent(id) {
-      const d = await fetch('/api/events/' + encodeURIComponent(id)).then(r => r.json());
+      const d = await api('/api/events/' + encodeURIComponent(id));
       detailPanel.style.display = 'block';
       detailPre.textContent = JSON.stringify(d, null, 2);
     }
 
     async function replayOne(id) {
-      await fetch('/api/events/' + encodeURIComponent(id) + '/replay', { method: 'POST' });
+      await api('/api/events/' + encodeURIComponent(id) + '/replay', { method: 'POST' });
       await load();
       await inspectEvent(id);
     }
 
+    tokenInput.addEventListener('change', () => {
+      try { sessionStorage.setItem('hookvault-token', tokenInput.value); } catch {}
+      load();
+    });
     document.getElementById('refreshBtn').addEventListener('click', load);
     statusFilter.addEventListener('change', load);
     document.getElementById('replayDlqBtn').addEventListener('click', async () => {
-      await fetch('/api/dlq/replay', { method: 'POST' });
+      await api('/api/dlq/replay', { method: 'POST' });
       await load();
     });
     load();

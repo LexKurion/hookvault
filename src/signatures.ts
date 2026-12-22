@@ -22,7 +22,7 @@ function getHeader(
 }
 
 export function verifyHmacSignature(
-  rawBody: string,
+  rawBody: string | Uint8Array,
   secret: string,
   headerValue: string | undefined,
   prefix = "",
@@ -34,14 +34,14 @@ export function verifyHmacSignature(
     ? headerValue.slice(prefix.length)
     : headerValue;
 
-  const expected = createHmac("sha256", secret).update(rawBody, "utf8").digest("hex");
+  const expected = createHmac("sha256", secret).update(rawBody).digest("hex");
   return safeEqualHex(expected, actual)
     ? { valid: true }
     : { valid: false, reason: "Invalid HMAC-SHA256 signature" };
 }
 
 export function verifyGithubSignature(
-  rawBody: string,
+  rawBody: string | Uint8Array,
   secret: string,
   signatureHeader: string | undefined,
 ): VerifyResult {
@@ -52,7 +52,7 @@ export function verifyGithubSignature(
 }
 
 export function verifyStripeSignature(
-  rawBody: string,
+  rawBody: string | Uint8Array,
   secret: string,
   signatureHeader: string | undefined,
   toleranceSeconds = 300,
@@ -88,8 +88,7 @@ export function verifyStripeSignature(
     };
   }
 
-  const signedPayload = `${timestamp}.${rawBody}`;
-  const expected = createHmac("sha256", secret).update(signedPayload, "utf8").digest("hex");
+  const expected = createHmac("sha256", secret).update(`${timestamp}.`).update(rawBody).digest("hex");
   const matched = signatures.some((sig) => safeEqualHex(expected, sig));
 
   return matched
@@ -99,7 +98,7 @@ export function verifyStripeSignature(
 
 export function verifySourceRequest(
   source: SourceConfig,
-  rawBody: string,
+  rawBody: string | Uint8Array,
   headers: Record<string, string | string[] | undefined>,
   nowMs: number = Date.now(),
 ): VerifyResult {

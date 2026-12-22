@@ -5,6 +5,8 @@ export class DeliveryWorker {
   private readonly config: HookVaultConfig;
   private readonly store: EventStore;
   private readonly timers = new Set<ReturnType<typeof setTimeout>>();
+  private readonly inFlight = new Set<Promise<unknown>>();
+  private stopped = false;
 
   constructor(config: HookVaultConfig, store: EventStore) {
     this.config = config;
@@ -12,19 +14,39 @@ export class DeliveryWorker {
   }
 
   schedule(eventId: string, delayMs = 0): void {
+    if (this.stopped) return;
     const timer = setTimeout(() => {
       this.timers.delete(timer);
-      void this.deliverNow(eventId);
+      // A manual replay may have settled this event while the timer was waiting.
+      const status = this.store.getEvent(eventId)?.status;
+      if (status !== "pending" && status !== "retrying") return;
+      const delivery = this.deliverNow(eventId)
+        .catch((err: unknown) => console.error(`Delivery of ${eventId} failed:`, err))
+        .finally(() => this.inFlight.delete(delivery));
+      this.inFlight.add(delivery);
     }, delayMs);
     timer.unref?.();
     this.timers.add(timer);
   }
 
-  stop(): void {
+  /** Schedule everything a previous process left undelivered. Call once at startup. */
+  resumePending(): number {
+    const due = this.store.listUndelivered();
+    const now = Date.now();
+    for (const { id, nextAttemptAt } of due) {
+      this.schedule(id, Math.max(0, (nextAttemptAt ?? now) - now));
+    }
+    return due.length;
+  }
+
+  /** Stop scheduling. Resolves once deliveries already in flight are recorded. */
+  async stop(): Promise<void> {
+    this.stopped = true;
     for (const t of this.timers) {
       clearTimeout(t);
     }
     this.timers.clear();
+    await Promise.all(this.inFlight);
   }
 
   async deliverNow(eventId: string, options?: { isManualReplay?: boolean }): Promise<WebhookEvent | undefined> {
@@ -76,7 +98,7 @@ export class DeliveryWorker {
       const res = await fetch(source.targetUrl, {
         method: "POST",
         headers: forwardHeaders,
-        body: event.body,
+        body: event.bodyBase64 ? Buffer.from(event.bodyBase64, "base64") : event.body,
         signal: controller.signal,
       });
       statusCode = res.status;

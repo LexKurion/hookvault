@@ -16,6 +16,7 @@ interface EventRow {
   status: EventStatus;
   headers_json: string;
   body: string;
+  body_raw: Uint8Array | null;
   attempts: number;
   max_attempts: number;
   next_attempt_at: number | null;
@@ -44,6 +45,7 @@ function mapEvent(row: EventRow): WebhookEvent {
     status: row.status,
     headers: JSON.parse(row.headers_json) as Record<string, string>,
     body: row.body,
+    ...(row.body_raw ? { bodyBase64: Buffer.from(row.body_raw).toString("base64") } : {}),
     attempts: row.attempts,
     maxAttempts: row.max_attempts,
     nextAttemptAt: row.next_attempt_at,
@@ -118,13 +120,19 @@ export class EventStore {
         FOREIGN KEY (event_id) REFERENCES events(id) ON DELETE CASCADE
       );
     `);
+
+    // Added in 0.1.1: databases created by 0.1.0 do not have this column yet.
+    const columns = this.db.prepare("PRAGMA table_info(events)").all() as unknown as Array<{ name: string }>;
+    if (!columns.some((c) => c.name === "body_raw")) {
+      this.db.exec("ALTER TABLE events ADD COLUMN body_raw BLOB;");
+    }
   }
 
   createEvent(params: {
     source: string;
     idempotencyKey?: string | null;
     headers: Record<string, string>;
-    body: string;
+    body: string | Uint8Array;
     maxAttempts: number;
   }): { event: WebhookEvent; duplicate: boolean } {
     if (params.idempotencyKey) {
@@ -136,21 +144,27 @@ export class EventStore {
       }
     }
 
+    // Keep the exact bytes when decoding to text would change them.
+    const bytes = Buffer.from(params.body as Uint8Array);
+    const text = bytes.toString("utf8");
+    const bodyRaw = Buffer.from(text, "utf8").equals(bytes) ? null : bytes;
+
     const id = randomUUID();
     const now = Date.now();
     this.db
       .prepare(`
         INSERT INTO events (
-          id, source, idempotency_key, status, headers_json, body,
+          id, source, idempotency_key, status, headers_json, body, body_raw,
           attempts, max_attempts, next_attempt_at, created_at, updated_at
-        ) VALUES (?, ?, ?, 'pending', ?, ?, 0, ?, ?, ?, ?)
+        ) VALUES (?, ?, ?, 'pending', ?, ?, ?, 0, ?, ?, ?, ?)
       `)
       .run(
         id,
         params.source,
         params.idempotencyKey ?? null,
         JSON.stringify(params.headers),
-        params.body,
+        text,
+        bodyRaw,
         params.maxAttempts,
         now,
         now,
@@ -251,13 +265,24 @@ export class EventStore {
       params.push(filter.source);
     }
     const where = clauses.length > 0 ? `WHERE ${clauses.join(" AND ")}` : "";
-    const limit = Math.min(Math.max(filter?.limit ?? 100, 1), 500);
+    const limit = Math.min(Math.max(Math.trunc(filter?.limit ?? 100), 1), 500);
     params.push(limit);
 
     const rows = this.db
       .prepare(`SELECT * FROM events ${where} ORDER BY created_at DESC LIMIT ?`)
       .all(...params) as unknown as EventRow[];
     return rows.map(mapEvent);
+  }
+
+  /** Every event that still has a delivery attempt due, oldest first. */
+  listUndelivered(): Array<{ id: string; nextAttemptAt: number | null }> {
+    return this.db
+      .prepare(`
+        SELECT id, next_attempt_at AS nextAttemptAt FROM events
+        WHERE status IN ('pending', 'retrying')
+        ORDER BY created_at ASC
+      `)
+      .all() as unknown as Array<{ id: string; nextAttemptAt: number | null }>;
   }
 
   getStats(): EventStats {

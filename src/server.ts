@@ -21,7 +21,7 @@ class PayloadTooLargeError extends Error {
   }
 }
 
-function readBody(req: IncomingMessage, maxBytes = 2 * 1024 * 1024): Promise<string> {
+function readBody(req: IncomingMessage, maxBytes = 2 * 1024 * 1024): Promise<Buffer> {
   return new Promise((resolve, reject) => {
     const chunks: Buffer[] = [];
     let size = 0;
@@ -40,7 +40,7 @@ function readBody(req: IncomingMessage, maxBytes = 2 * 1024 * 1024): Promise<str
     req.on("end", () => {
       if (!settled) {
         settled = true;
-        resolve(Buffer.concat(chunks).toString("utf8"));
+        resolve(Buffer.concat(chunks));
       }
     });
     req.on("error", (err) => {
@@ -83,8 +83,20 @@ function safeDecodeURIComponent(value: string): string | null {
   }
 }
 
+const LOOPBACK_ADDRESSES = new Set(["127.0.0.1", "::1", "::ffff:127.0.0.1"]);
+const LOOPBACK_HOSTS = new Set(["127.0.0.1", "localhost", "[::1]"]);
+
+/** Without a token, only this machine may use the admin API, and no other website through its browser. */
+function isLocalRequest(req: IncomingMessage): boolean {
+  if (!LOOPBACK_ADDRESSES.has(req.socket.remoteAddress ?? "")) return false;
+  const host = `http://${req.headers.host ?? ""}`;
+  if (!URL.canParse(host) || !LOOPBACK_HOSTS.has(new URL(host).hostname)) return false;
+  const origin = req.headers.origin;
+  return origin === undefined || origin === new URL(host).origin;
+}
+
 function isAdminAuthorized(req: IncomingMessage, config: HookVaultConfig): boolean {
-  if (!config.adminToken) return true;
+  if (!config.adminToken) return isLocalRequest(req);
   const auth = req.headers.authorization;
   if (typeof auth !== "string") return false;
   const expected = Buffer.from(`Bearer ${config.adminToken}`, "utf8");
@@ -100,6 +112,10 @@ export function createHookVaultServer(
 ): Server {
   return createServer(async (req, res) => {
     try {
+      if (!URL.canParse(req.url ?? "/", "http://127.0.0.1")) {
+        sendJson(res, 400, { error: "Malformed request URL" });
+        return;
+      }
       const url = new URL(req.url ?? "/", "http://127.0.0.1");
       const method = req.method ?? "GET";
       const path = url.pathname;
@@ -161,7 +177,11 @@ export function createHookVaultServer(
       }
 
       if (!isAdminAuthorized(req, config)) {
-        sendJson(res, 401, { error: "Unauthorized" });
+        sendJson(res, 401, {
+          error: config.adminToken
+            ? "Unauthorized"
+            : "Unauthorized: without an adminToken the admin API only answers requests from this machine",
+        });
         return;
       }
 
@@ -181,10 +201,13 @@ export function createHookVaultServer(
         const source = url.searchParams.get("source") ?? undefined;
         const limitParam = url.searchParams.get("limit");
         const limit = limitParam ? Number(limitParam) : undefined;
+        if (limit !== undefined && !(Number.isInteger(limit) && limit > 0)) {
+          return sendJson(res, 400, { error: "limit must be a positive integer" });
+        }
         const events = store.listEvents({
           status: statusParam ? (statusParam as EventStatus) : undefined,
           source,
-          limit: Number.isFinite(limit) ? limit : undefined,
+          limit,
         });
         sendJson(res, 200, { events });
         return;

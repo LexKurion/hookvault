@@ -46,8 +46,12 @@ Usage:
 function getFlag(args: string[], flag: string): string | undefined {
   const prefix = `${flag}=`;
   for (let i = 0; i < args.length; i += 1) {
-    if (args[i] === flag && i + 1 < args.length) return args[i + 1];
-    if (args[i].startsWith(prefix)) return args[i].slice(prefix.length);
+    let value: string | undefined;
+    if (args[i] === flag) value = args[i + 1];
+    else if (args[i].startsWith(prefix)) value = args[i].slice(prefix.length);
+    else continue;
+    if (!value || value.startsWith("--")) throw new Error(`${flag} needs a value`);
+    return value;
   }
   return undefined;
 }
@@ -103,22 +107,35 @@ async function main(): Promise<void> {
     const host = getFlag(argv, "--host") ?? config.host ?? "127.0.0.1";
     const dbPath = getFlag(argv, "--db") ?? config.dbPath ?? "./hookvault.db";
 
+    if (!config.adminToken && !["127.0.0.1", "localhost", "::1"].includes(host)) {
+      console.error(
+        `Refusing to listen on ${host} without an "adminToken" in ${configPath}: ` +
+          "anyone who can reach it could read and replay your webhooks.",
+      );
+      process.exitCode = 1;
+      return;
+    }
+
     const store = new EventStore(dbPath);
     const worker = new DeliveryWorker(config, store);
     const server = createHookVaultServer(config, store, worker);
 
     const shutdown = (): void => {
-      worker.stop();
+      const settled = worker.stop();
       server.close(() => {
-        store.close();
-        process.exit(0);
+        void settled.then(() => {
+          store.close();
+          process.exit(0);
+        });
       });
     };
-    process.on("SIGINT", shutdown);
-    process.on("SIGTERM", shutdown);
+    process.once("SIGINT", shutdown);
+    process.once("SIGTERM", shutdown);
 
     server.listen(port, host, () => {
       console.log(`HookVault listening on http://${host}:${port} (db: ${dbPath})`);
+      const resumed = worker.resumePending();
+      if (resumed > 0) console.log(`Resumed ${resumed} undelivered event(s)`);
     });
     return;
   }
