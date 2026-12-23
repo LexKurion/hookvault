@@ -1,6 +1,6 @@
 {
   "name": "@lexkurion/hookvault",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "description": "Self-hosted single-runtime webhook gateway with Stripe/GitHub/HMAC signature verification, SQLite durable queue, retries, dead-letter queue (DLQ), and 1-click replay dashboard.",
   "type": "module",
   "license": "MIT",
