@@ -2,9 +2,10 @@
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { validateHookVaultConfig } from "../src/config.ts";
+import { testWebhookHandler } from "../src/handler-test.ts";
 import { createHookVaultServer } from "../src/server.ts";
 import { EventStore } from "../src/store.ts";
-import type { HookVaultConfig } from "../src/types.ts";
+import type { HandlerTestReport, HookVaultConfig } from "../src/types.ts";
 import { DeliveryWorker } from "../src/worker.ts";
 
 const STARTER_CONFIG: HookVaultConfig = {
@@ -39,6 +40,9 @@ Usage:
   hookvault init [--out hookvault.json]
   hookvault start [--config hookvault.json] [--port 8787] [--host 127.0.0.1] [--db ./hookvault.db]
   hookvault replay <eventId> [--url http://127.0.0.1:8787] [--token <adminToken>]
+  hookvault test <handlerUrl> --scheme stripe|github|hmac-sha256 [--secret-env WEBHOOK_SECRET]
+                 [--header <name>] [--body event.json] [--event ping] [--wait <seconds>]
+                 [--format text|json|github]
   hookvault --help
 `);
 }
@@ -54,6 +58,24 @@ function getFlag(args: string[], flag: string): string | undefined {
     return value;
   }
   return undefined;
+}
+
+function printTestReport(report: HandlerTestReport, format: string): void {
+  if (format === "json") {
+    console.log(JSON.stringify(report, null, 2));
+    return;
+  }
+  for (const r of report.results) {
+    const answer = r.status === undefined ? "no answer" : `answered ${r.status}`;
+    console.log(`${r.passed ? "PASS" : "FAIL"}  ${r.name}: should ${r.expect}, ${answer}`);
+    if (r.problem && format === "text") console.log(`      ${r.problem}`);
+    if (r.problem && format === "github") {
+      const text = r.problem.replaceAll("%", "%25").replaceAll("\r", "%0D").replaceAll("\n", "%0A");
+      console.log(`::error title=Webhook handler (${r.name.replaceAll(",", "")})::${text}`);
+    }
+  }
+  const passed = report.results.filter((r) => r.passed).length;
+  console.log(`${passed} of ${report.results.length} checks passed.`);
 }
 
 async function main(): Promise<void> {
@@ -96,6 +118,37 @@ async function main(): Promise<void> {
     const text = await res.text();
     console.log(text);
     process.exitCode = res.ok ? 0 : 1;
+    return;
+  }
+
+  if (command === "test") {
+    const url = argv[1];
+    if (!url || !/^https?:\/\//.test(url)) throw new Error("Usage: hookvault test <http(s)://handler-url> --scheme stripe");
+    const scheme = getFlag(argv, "--scheme");
+    if (scheme !== "stripe" && scheme !== "github" && scheme !== "hmac-sha256") {
+      throw new Error("--scheme must be stripe, github or hmac-sha256");
+    }
+    const format = getFlag(argv, "--format") ?? "text";
+    if (!["text", "json", "github"].includes(format)) throw new Error("--format must be text, json or github");
+    const wait = Number(getFlag(argv, "--wait") ?? 0);
+    if (!Number.isFinite(wait) || wait < 0) throw new Error("--wait must be a number of seconds");
+    // Read from the environment so the secret does not end up in shell history or process lists.
+    const secretEnv = getFlag(argv, "--secret-env") ?? "WEBHOOK_SECRET";
+    const secret = process.env[secretEnv];
+    if (!secret) throw new Error(`Set the webhook secret in the ${secretEnv} environment variable`);
+    const bodyPath = getFlag(argv, "--body");
+
+    const report = await testWebhookHandler({
+      url,
+      scheme,
+      secret,
+      signatureHeader: getFlag(argv, "--header"),
+      body: bodyPath ? readFileSync(resolve(bodyPath), "utf8") : undefined,
+      event: getFlag(argv, "--event"),
+      waitMs: wait * 1000,
+    });
+    printTestReport(report, format);
+    process.exitCode = report.passed ? 0 : 1;
     return;
   }
 

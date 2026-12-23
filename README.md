@@ -48,6 +48,50 @@ node ./bin/hookvault.ts start --config hookvault.json --port 8787 --db ./hookvau
 node ./bin/hookvault.ts replay <eventId> --url http://127.0.0.1:8787
 ```
 
+## Test Your Webhook Handler
+
+`hookvault test` sends your handler correctly signed and forged webhooks, and fails when it accepts a forged one or refuses a real one. It does not need the HookVault server.
+
+```bash
+WEBHOOK_SECRET=whsec_test npx @lexkurion/hookvault test http://127.0.0.1:3000/webhooks/stripe --scheme stripe
+```
+
+| Check | Handler should |
+|---|---|
+| Valid signature | accept (2xx) |
+| Valid signature, unusual spacing (catches checking re-written JSON) | accept |
+| Missing, malformed or wrong-secret signature | reject (4xx) |
+| Body changed after signing | reject |
+| Signature one hour old (Stripe only) | reject |
+
+The sample event is one your handler should ignore: a `ping` for GitHub, type `hookvault.test` otherwise. If your handler refuses events it does not know, pass a real one with `--body event.json`; it will then be processed, so use a test environment. `hmac-sha256` means a plain hex signature in `X-Webhook-Signature`, or in the header given with `--header`.
+
+### GitHub Action
+
+```yaml
+name: Webhook handler
+on: [pull_request]
+permissions:
+  contents: read
+jobs:
+  webhooks:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: npm ci
+      - run: npm start &   # start your app with the same test secret
+        env:
+          STRIPE_WEBHOOK_SECRET: whsec_test
+      - uses: LexKurion/hookvault@v0.1.2
+        with:
+          url: http://127.0.0.1:3000/webhooks/stripe
+          scheme: stripe
+          secret: whsec_test
+```
+
 ## Delivery Guarantee
 
 Delivery is **at least once**. If the process dies while a delivery is in progress, that event is sent again on the next start. Use the `x-hookvault-event-id` header in your app to ignore repeats.

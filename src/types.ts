@@ -64,3 +64,33 @@ export interface VerifyResult {
   valid: boolean;
   reason?: string;
 }
+
+export interface HandlerTestOptions {
+  url: string;
+  scheme: Exclude<SignatureScheme, "none">;
+  secret: string;
+  /** Header that carries the signature, when it is not the scheme's usual one. */
+  signatureHeader?: string;
+  /** Body to send instead of the harmless sample. */
+  body?: string;
+  /** Value of X-GitHub-Event (github scheme only). */
+  event?: string;
+  timeoutMs?: number;
+  /** How long to keep trying while the handler is still starting. */
+  waitMs?: number;
+}
+
+export interface HandlerTestResult {
+  name: string;
+  expect: "accept" | "reject";
+  status?: number;
+  passed: boolean;
+  problem?: string;
+}
+
+export interface HandlerTestReport {
+  url: string;
+  scheme: HandlerTestOptions["scheme"];
+  passed: boolean;
+  results: HandlerTestResult[];
+}

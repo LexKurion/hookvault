@@ -1,0 +1,61 @@
+name: "HookVault Webhook Handler Test"
+description: "Send signed and forged webhooks to your handler and fail when it accepts a forged one (Stripe, GitHub, HMAC)."
+branding:
+  icon: "check-circle"
+  color: "orange"
+inputs:
+  url:
+    description: "Address of the webhook handler to test, for example http://127.0.0.1:3000/webhooks/stripe"
+    required: true
+  scheme:
+    description: "How the webhooks are signed: stripe, github or hmac-sha256"
+    required: true
+  secret:
+    description: "Webhook secret the handler uses. Use a test secret, not your live one."
+    required: true
+  header:
+    description: "Header that carries the signature, when it is not the usual one"
+    required: false
+    default: ""
+  body:
+    description: "File with a JSON body to send instead of the harmless sample"
+    required: false
+    default: ""
+  event:
+    description: "X-GitHub-Event value (github scheme only)"
+    required: false
+    default: "ping"
+  wait:
+    description: "Seconds to wait for the handler to start"
+    required: false
+    default: "30"
+  format:
+    description: "Output format: github, text or json"
+    required: false
+    default: "github"
+runs:
+  using: "composite"
+  steps:
+    - name: Test webhook handler
+      shell: bash
+      env:
+        ACTION_PATH: ${{ github.action_path }}
+        INPUT_URL: ${{ inputs.url }}
+        INPUT_SCHEME: ${{ inputs.scheme }}
+        HOOKVAULT_TEST_SECRET: ${{ inputs.secret }}
+        INPUT_HEADER: ${{ inputs.header }}
+        INPUT_BODY: ${{ inputs.body }}
+        INPUT_EVENT: ${{ inputs.event }}
+        INPUT_WAIT: ${{ inputs.wait }}
+        INPUT_FORMAT: ${{ inputs.format }}
+      run: |
+        STATUS=0
+        ARGS=(test "$INPUT_URL" --scheme "$INPUT_SCHEME" --secret-env HOOKVAULT_TEST_SECRET --event "$INPUT_EVENT" --wait "$INPUT_WAIT" --format "$INPUT_FORMAT")
+        if [ -n "$INPUT_HEADER" ]; then ARGS+=(--header "$INPUT_HEADER"); fi
+        if [ -n "$INPUT_BODY" ]; then ARGS+=(--body "$INPUT_BODY"); fi
+        OUTPUT=$(node --disable-warning=ExperimentalWarning "$ACTION_PATH/bin/hookvault.ts" "${ARGS[@]}") || STATUS=$?
+        printf '%s\n' "$OUTPUT"
+        if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
+          { echo "### HookVault webhook handler test"; echo '```'; printf '%s\n' "$OUTPUT" | grep -v '^::' || true; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+        fi
+        exit "$STATUS"
