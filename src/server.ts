@@ -1,18 +1,13 @@
 import { timingSafeEqual } from "node:crypto";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
+import { SENSITIVE_HEADERS } from "./config.ts";
 import { renderDashboardHtml } from "./dashboard.ts";
 import { verifySourceRequest } from "./signatures.ts";
 import type { EventStore } from "./store.ts";
-import type { EventStatus, HookVaultConfig } from "./types.ts";
+import type { EventStatus, HookVaultConfig, SourceConfig } from "./types.ts";
 import type { DeliveryWorker } from "./worker.ts";
 
 const VALID_STATUSES: readonly EventStatus[] = ["pending", "retrying", "delivered", "dead_letter"];
-const SENSITIVE_HEADERS = new Set([
-  "authorization",
-  "proxy-authorization",
-  "cookie",
-  "set-cookie",
-]);
 
 class PayloadTooLargeError extends Error {
   constructor() {
@@ -73,6 +68,25 @@ function normalizeAndRedactHeaders(req: IncomingMessage): Record<string, string>
         : v;
   }
   return out;
+}
+
+function stripeEventId(rawBody: Buffer): string | null {
+  try {
+    const id = (JSON.parse(rawBody.toString("utf8")) as { id?: unknown } | null)?.id;
+    return typeof id === "string" && id !== "" ? id : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Call only on a verified request: the Stripe id is taken from the signed body. */
+function idempotencyKeyFor(source: SourceConfig, headers: Record<string, string>, rawBody: Buffer): string | null {
+  const configured = source.idempotencyHeader ? headers[source.idempotencyHeader.toLowerCase()] : undefined;
+  if (configured !== undefined) return configured;
+  if (source.scheme === "stripe") return stripeEventId(rawBody);
+  if (source.scheme === "github") return headers["x-github-delivery"] ?? null;
+  const header = (source.idempotencyHeader ?? "x-idempotency-key").toLowerCase();
+  return headers[header] ?? headers["x-github-delivery"] ?? null;
 }
 
 function safeDecodeURIComponent(value: string): string | null {
@@ -152,8 +166,7 @@ export function createHookVaultServer(
         }
 
         const headers = normalizeAndRedactHeaders(req);
-        const idemHeader = (source.idempotencyHeader ?? "x-idempotency-key").toLowerCase();
-        const idempotencyKey = headers[idemHeader] ?? headers["x-github-delivery"] ?? null;
+        const idempotencyKey = idempotencyKeyFor(source, headers, rawBody);
 
         const { event, duplicate } = store.createEvent({
           source: sourceName,

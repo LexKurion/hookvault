@@ -122,6 +122,9 @@ The dashboard data and every `/api/*` route can read and replay your webhooks. S
 
 - **With a token:** enter it in the dashboard, pass `--token` to `hookvault replay`, or send `Authorization: Bearer <token>`.
 - **Without a token:** `/api/*` only answers requests from the same machine, and `hookvault start` refuses to listen on any other address.
+
+> **Behind a reverse proxy, set an `adminToken`.** A proxy on the same machine makes internet requests look local (nginx rewrites `Host` by default), so without a token the admin API is public.
+
 - `GET /health` (which includes queue counts) and the empty dashboard page are always public. `POST /ingest/:source` is protected by each source's signature.
 
 ## HTTP Endpoints

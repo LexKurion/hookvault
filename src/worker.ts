@@ -6,6 +6,8 @@ export class DeliveryWorker {
   private readonly store: EventStore;
   private readonly timers = new Set<ReturnType<typeof setTimeout>>();
   private readonly inFlight = new Set<Promise<unknown>>();
+  private readonly delivering = new Map<string, Promise<WebhookEvent | undefined>>();
+  private dlqReplay: Promise<WebhookEvent[]> | null = null;
   private stopped = false;
 
   constructor(config: HookVaultConfig, store: EventStore) {
@@ -49,7 +51,17 @@ export class DeliveryWorker {
     await Promise.all(this.inFlight);
   }
 
-  async deliverNow(eventId: string, options?: { isManualReplay?: boolean }): Promise<WebhookEvent | undefined> {
+  /** A call made while this event is already being delivered shares that attempt. */
+  deliverNow(eventId: string, options?: { isManualReplay?: boolean }): Promise<WebhookEvent | undefined> {
+    let delivery = this.delivering.get(eventId);
+    if (!delivery) {
+      delivery = this.attemptDelivery(eventId, options).finally(() => this.delivering.delete(eventId));
+      this.delivering.set(eventId, delivery);
+    }
+    return delivery;
+  }
+
+  private async attemptDelivery(eventId: string, options?: { isManualReplay?: boolean }): Promise<WebhookEvent | undefined> {
     const event = this.store.getEvent(eventId);
     if (!event) return undefined;
 
@@ -98,6 +110,8 @@ export class DeliveryWorker {
       const res = await fetch(source.targetUrl, {
         method: "POST",
         headers: forwardHeaders,
+        // Following a 302 turns the delivery into a GET without the body; a redirect is a failure.
+        redirect: "manual",
         body: event.bodyBase64 ? Buffer.from(event.bodyBase64, "base64") : event.body,
         signal: controller.signal,
       });
@@ -159,16 +173,29 @@ export class DeliveryWorker {
   }
 
   async replayEvent(eventId: string): Promise<WebhookEvent | undefined> {
+    const running = this.delivering.get(eventId);
+    if (running) return running;
     const reset = this.store.resetForReplay(eventId);
     if (!reset) return undefined;
     return this.deliverNow(eventId, { isManualReplay: true });
   }
 
-  async replayDeadLetters(): Promise<WebhookEvent[]> {
-    const dead = this.store.listEvents({ status: "dead_letter", limit: 200 });
+  /** A call made while a replay of the dead letters is running shares it. */
+  replayDeadLetters(): Promise<WebhookEvent[]> {
+    this.dlqReplay ??= this.replayEachDeadLetter().finally(() => {
+      this.dlqReplay = null;
+    });
+    return this.dlqReplay;
+  }
+
+  private async replayEachDeadLetter(): Promise<WebhookEvent[]> {
     const results: WebhookEvent[] = [];
-    for (const evt of dead) {
-      const updated = await this.replayEvent(evt.id);
+    // The list is taken once, so an event that fails again is not picked up a second time.
+    for (const id of this.store.listDeadLetterIds()) {
+      if (this.stopped) break;
+      // It may have been replayed on its own since the list was taken.
+      if (this.store.getEvent(id)?.status !== "dead_letter") continue;
+      const updated = await this.replayEvent(id);
       if (updated) results.push(updated);
     }
     return results;
