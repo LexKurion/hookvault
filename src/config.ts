@@ -13,6 +13,13 @@ const ALLOWED_SOURCE_KEYS = new Set([
   "timeoutMs",
   "forwardHeaders",
 ]);
+/** Stored as "[REDACTED]", so their real value can never be forwarded. */
+export const SENSITIVE_HEADERS = new Set([
+  "authorization",
+  "proxy-authorization",
+  "cookie",
+  "set-cookie",
+]);
 const ALLOWED_SCHEMES: readonly SignatureScheme[] = ["none", "github", "stripe", "hmac-sha256"];
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
@@ -101,6 +108,12 @@ export function validateHookVaultConfig(input: unknown): HookVaultConfig {
           !rawSource.forwardHeaders.every((h) => typeof h === "string")
         ) {
           errors.push(`sources.${name}.forwardHeaders must be an array of strings`);
+        } else {
+          for (const header of rawSource.forwardHeaders) {
+            if (SENSITIVE_HEADERS.has(header.toLowerCase())) {
+              errors.push(`sources.${name}.forwardHeaders cannot include "${header}": HookVault redacts it and does not keep its value`);
+            }
+          }
         }
       }
     }

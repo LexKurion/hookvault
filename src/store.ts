@@ -285,6 +285,14 @@ export class EventStore {
       .all() as unknown as Array<{ id: string; nextAttemptAt: number | null }>;
   }
 
+  /** Newest first, with no limit. */
+  listDeadLetterIds(): string[] {
+    const rows = this.db
+      .prepare("SELECT id FROM events WHERE status = 'dead_letter' ORDER BY created_at DESC")
+      .all() as unknown as Array<{ id: string }>;
+    return rows.map((r) => r.id);
+  }
+
   getStats(): EventStats {
     const rows = this.db
       .prepare("SELECT status, COUNT(*) as cnt FROM events GROUP BY status")
